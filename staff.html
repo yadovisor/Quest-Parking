@@ -92,6 +92,17 @@
   .msg.ok{background:#F1F6FA;border:1px solid #C5DAEA;color:var(--sign)}
   .msg.ok .num{font-family:var(--num);font-weight:700;font-size:15px}
 
+  .md{position:fixed;inset:0;background:rgba(28,31,35,.55);display:none;align-items:center;justify-content:center;z-index:9998;padding:16px}
+  .md.on{display:flex}
+  .md .box{background:#fff;border-radius:4px;max-width:440px;width:100%;padding:20px;box-shadow:0 8px 32px rgba(0,0,0,.25)}
+  .md .ttl{font-size:16px;font-weight:700;margin-bottom:10px}
+  .md .body{font-size:14px;line-height:1.7;white-space:pre-line}
+  .md input{margin-top:12px}
+  .md .btns{display:flex;gap:10px;margin-top:18px}
+  .md .btns button{flex:1;border-radius:2px;padding:12px;font-family:inherit;font-size:15px;font-weight:700;cursor:pointer}
+  .md .no{border:1px solid var(--line);background:#fff;color:var(--ink)}
+  .md .yes{border:1px solid var(--sign);background:var(--sign);color:#fff}
+  .md .yes.danger{border-color:var(--full);background:var(--full)}
   .ov{position:fixed;inset:0;background:rgba(255,255,255,.88);display:none;
     align-items:center;justify-content:center;flex-direction:column;z-index:9999}
   .ov.on{display:flex}
@@ -102,6 +113,14 @@
 </style>
 </head>
 <body>
+<div class="md" id="md" role="dialog" aria-modal="true">
+  <div class="box">
+    <p class="ttl" id="md-ttl"></p>
+    <p class="body" id="md-body"></p>
+    <input id="md-in" hidden>
+    <div class="btns"><button class="no" id="md-no">やめる</button><button class="yes" id="md-yes">OK</button></div>
+  </div>
+</div>
 <div class="ov" id="ov"><div class="sp"></div><p id="ov-text">処理しています</p></div>
 <div class="wrap">
   <div class="bar">フロント専用の画面です。お客様には共有しないでください。</div>
@@ -190,6 +209,28 @@
       return r;
     });
   }
+
+  // ブラウザの確認ダイアログ（confirm / prompt）は、ブラウザの設定やアプリ内ブラウザで表示されず、
+  // 押しても何も起きないことがある。そのため、ページの中に確認画面を出す。
+  function ask(opts){
+    return new Promise(resolve => {
+      $id('md-ttl').textContent = opts.title || '';
+      $id('md-body').textContent = opts.body || '';
+      const inp = $id('md-in');
+      inp.hidden = !opts.input;
+      inp.value = opts.value || '';
+      const yes = $id('md-yes'), no = $id('md-no');
+      yes.textContent = opts.ok || 'OK';
+      yes.className = 'yes' + (opts.danger ? ' danger' : '');
+      const close = v => { $id('md').classList.remove('on'); yes.onclick = no.onclick = null; inp.onkeydown = null; resolve(v); };
+      yes.onclick = () => close(opts.input ? inp.value : true);
+      no.onclick = () => close(opts.input ? null : false);
+      if (opts.input) inp.onkeydown = e => { if (e.key === 'Enter') yes.click(); };
+      $id('md').classList.add('on');
+      (opts.input ? inp : yes).focus();
+    });
+  }
+  const $id = id => document.getElementById(id);
 
   let CFG = null;
   const pad = n => ('0'+n).slice(-2);
@@ -284,8 +325,10 @@
 
   // 宿泊者名（照合用）：予約者と宿泊予約の名前が違うときに書き足す。予約者名は変わらない
   function setGuest(it){
-    const v = prompt(it.id+'　'+(it.name || '')+' 様\n\n宿泊予約でのお名前を入力してください。\n予約者名はそのまま残ります。空にすると消えます。', it.guest || '');
-    if (v === null) return;
+    ask({ title: '宿泊者名を入力', body: it.id + '　' + (it.name || '') + ' 様\n宿泊予約でのお名前を入力してください。\n予約者名はそのまま残ります。空にすると消えます。',
+          input: true, value: it.guest || '', ok: '登録する' }).then(v => { if (v !== null) saveGuest(it, v); });
+  }
+  function saveGuest(it, v){
     overlay(true, '登録しています');
     sapi('staffSetGuest', { id: it.id, guest: v.trim() }).then(r => {
       overlay(false);
@@ -301,7 +344,10 @@
     const what = st === 'キャンセル'
       ? 'お客様にキャンセル完了メールが届きます（メールアドレスがある予約のみ）。'
       : '無断キャンセルはお客様にメールを送りません（宿泊予約が見つからなかったときに使います）。';
-    if (!confirm(it.id+'\n'+(it.name || '')+' 様\n'+range+' ／ '+it.count+'台\n\nこの予約を「'+st+'」にします。\n'+what+'\n\nよろしいですか？')) return;
+    ask({ title: 'この予約を「' + st + '」にします', body: it.id + '\n' + (it.name || '') + ' 様\n' + range + ' ／ ' + it.count + '台\n\n' + what,
+          ok: st + 'にする', danger: true }).then(yes => { if (yes) doStatus(it, st); });
+  }
+  function doStatus(it, st){
     overlay(true, st+'にしています');
     sapi('staffSetStatus', { id: it.id, status: st }).then(r => {
       overlay(false);
