@@ -75,6 +75,53 @@
   .ov p .en{display:block;font-size:11px;font-weight:400;color:var(--muted);margin-top:3px}
   @keyframes spin{to{transform:rotate(360deg)}}
   .invalid{border:2px solid var(--line);padding:28px 20px;text-align:center;color:var(--muted)}
+
+  /* ===== 施設カラーの見た目（2026/11）=====
+     背景に施設の色味を敷き、内容は白いカードに載せる。アクセントは施設のブランドカラー。
+     ブランドカラーは白地の文字には明るすぎるので、文字には濃い色（--sign-ink）を使う。 */
+  :root{--sign:#A67D01;--on-sign:#FFFFFF;--sign-ink:#7A5C00;--sign-soft:#F6EED8;--focus:rgba(166,125,1,.25);
+    --bg:#F4F1E8;--head:#22252A;--line:#E4DED3;--field:#F8F5F0;--paper:#FFFFFF}
+  body{background:var(--bg)}
+  .head{background:var(--head);color:#fff;border:none;border-top:4px solid var(--sign);border-radius:10px;padding:18px 18px 16px}
+  .head h1,.head .price b{color:#fff}
+  .head .en,.head .price,.head .price-en{color:rgba(255,255,255,.75)}
+  #app>h1,.box>h1{border-bottom:2px solid var(--sign)}
+  .sec{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:16px 16px 18px;margin-bottom:16px;box-shadow:0 1px 3px rgba(28,31,35,.05)}
+  .sec>h2{border-bottom:2px solid var(--sign);margin-top:0}
+  .spec,.full-note{background:var(--paper);border-color:var(--line);border-radius:10px}
+  .sum{border:1px solid var(--line);border-radius:10px;background:var(--field)}
+  .agree{border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+  .done,.invalid,.box{background:var(--paper);border:1px solid var(--line);border-top:4px solid var(--sign);border-radius:10px}
+  .cxl-note{border-radius:10px}
+  .go{background:var(--sign);color:var(--on-sign);border-radius:8px}
+  .go:disabled{background:#BDB7AC;color:#fff}
+  .counts button,.nav button,.done .again,.btns button{border-radius:8px}
+  .counts button[aria-pressed="true"]{background:var(--sign);border-color:var(--sign);color:var(--on-sign)}
+  .done .mark{background:var(--sign);color:var(--on-sign)}
+  .done .lead b,.done .num{border-bottom-color:var(--sign)}
+  .spec-block a,.full-note .map-btn{color:var(--sign-ink)}
+  .full-note .map-btn{border-color:var(--sign);border-radius:8px}
+  .msg.ok{background:var(--sign-soft);border-color:var(--line);color:#1C1F23}
+  input:focus,select:focus,textarea:focus{border-color:var(--sign);box-shadow:0 0 0 3px var(--focus)}
+  .agree input{accent-color:var(--sign)}
+  .dow span:last-child{color:#1F5FA8}
+  .ov .sp,.sp{border-top-color:var(--sign)}
+
+  /* カレンダー：日付は左上に小さく、空き台数は「3台」の形で中央に（台も数字と同じ大きさ） */
+  .grid{gap:4px}
+  .cell{position:relative;aspect-ratio:1/1;border-radius:8px;align-items:center;justify-content:center;background:var(--paper)}
+  .cell.empty{background:transparent}
+  .cell .d{position:absolute;top:4px;left:6px;font-family:var(--num);font-size:11px;font-weight:500;line-height:1;color:var(--muted)}
+  .cell .n{font-family:var(--num);font-size:16px;font-weight:700;line-height:1;margin-top:9px;white-space:nowrap}
+  .cell .u{display:none}
+  .cell.sun .d{color:var(--full)}
+  .cell.sat .d{color:#1F5FA8}
+  .cell.full .n{font-size:13px;letter-spacing:.04em}
+  .cell.off{background:var(--field)}
+  .cell.sel{background:var(--sign);border-color:var(--sign);color:var(--on-sign)}
+  .cell.sel .d,.cell.sel .n{color:var(--on-sign)}
+  .cal-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:8px}
+  .cal-legend i{font-style:normal;font-family:var(--num);font-weight:700;color:#1C1F23;margin-right:3px}
 </style>
 </head>
 <body>
@@ -100,6 +147,7 @@
       <div class="nav"><button id="prev" aria-label="前の月">◀</button><b id="ym"></b><button id="next" aria-label="次の月">▶</button></div>
       <div class="dow"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div>
       <div class="grid" id="grid"><div class="loading">読み込み中 / Loading</div></div>
+      <p class="cal-legend"><span><i>左上</i>日付 / Date</span><span><i>中央</i>空き台数 / Spaces left</span><span><i>満車</i>Full</span></p>
       <div class="sum" id="sum"><p class="none">日付が選ばれていません / No dates selected</p></div>
     </div>
 
@@ -204,10 +252,11 @@
       for(let d=1;d<=days;d++){
         const k=key(y,m-1,d), rem=effRemain(k);
         const b=document.createElement('button'); b.className='cell';
+        const wd=(first.getDay()+d-1)%7; if(wd===0) b.className+=' sun'; else if(wd===6) b.className+=' sat';
         if(rem===undefined){ b.className+=' off'; b.disabled=true; b.innerHTML='<span class="d">'+d+'</span><span class="n">–</span>'; }
-        else if(rem<st.count){ b.className+=' full'; b.disabled=true; b.innerHTML='<span class="d">'+d+'</span><span class="n">満</span>'; }
+        else if(rem<st.count){ b.className+=' full'; b.disabled=true; b.innerHTML='<span class="d">'+d+'</span><span class="n">満車</span>'; }
         else { if(st.sel.has(k)) b.className+=' sel';
-          b.innerHTML='<span class="d">'+d+'</span><span class="n">'+rem+'</span>';
+          b.innerHTML='<span class="d">'+d+'</span><span class="n">'+rem+'台</span>';
           b.onclick=()=>{ st.sel.has(k)?st.sel.delete(k):st.sel.add(k); render(); }; }
         g.appendChild(b);
       }
