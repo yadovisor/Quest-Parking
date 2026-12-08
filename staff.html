@@ -51,6 +51,21 @@
   .acts .cx{border:1px solid var(--full);background:#fff;color:var(--full)}
   .acts .ns{border:1px solid var(--muted);background:#fff;color:var(--muted)}
   .acts .gs{border:1px solid var(--sign);background:#fff;color:var(--sign)}
+  .acts .ch{border:1px solid var(--sign);background:var(--sign);color:#fff}
+  /* 日程・台数の変更（全画面の入力欄）*/
+  .chg{position:fixed;inset:0;background:rgba(28,31,35,.55);display:none;z-index:9990;overflow:auto;padding:16px}
+  .chg.on{display:block}
+  .chg .box{background:#fff;border-radius:4px;max-width:560px;margin:0 auto;padding:18px}
+  .chg h2{font-size:16px;margin-bottom:4px}
+  .chg .who{font-size:13px;color:var(--muted);margin-bottom:12px;line-height:1.6}
+  .chg .lbl{font-size:13px;font-weight:700;margin:14px 0 6px}
+  .chg .past{font-size:12px;background:var(--field);border:1px solid var(--line);border-radius:2px;padding:8px 10px;margin-top:8px}
+  .chg .cell.mine:not(.sel){box-shadow:inset 0 0 0 2px var(--sign)}
+  .chg .btns{display:flex;gap:10px;margin-top:14px}
+  .chg .btns button{flex:1;border-radius:2px;padding:13px;font-family:inherit;font-size:15px;font-weight:700;cursor:pointer}
+  .chg .no{border:1px solid var(--line);background:#fff;color:var(--ink)}
+  .chg .yes{border:1px solid var(--sign);background:var(--sign);color:#fff}
+  .chg .yes:disabled{background:#9AA3AB;border-color:#9AA3AB}
   .card .guest{font-size:13px;margin-top:4px;padding:4px 8px;background:#F1F6FA;border-left:3px solid var(--sign)}
   .count{font-size:12px;color:var(--muted);margin:4px 0 10px}
   .foot{font-size:12px;margin-top:24px;text-align:right}
@@ -119,6 +134,26 @@
     <p class="body" id="md-body"></p>
     <input id="md-in" hidden>
     <div class="btns"><button class="no" id="md-no">やめる</button><button class="yes" id="md-yes">OK</button></div>
+  </div>
+</div>
+<div class="chg" id="chg" role="dialog" aria-modal="true">
+  <div class="box">
+    <h2>日程・台数を変更</h2>
+    <p class="who" id="c-who"></p>
+    <p class="lbl">台数</p>
+    <div class="counts" id="c-counts"></div>
+    <p class="lbl">利用日（枠つきの日＝今の予約）</p>
+    <div class="nav">
+      <button id="c-prev" aria-label="前の月">◀</button>
+      <b id="c-ym"></b>
+      <button id="c-next" aria-label="次の月">▶</button>
+    </div>
+    <div class="dow"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div>
+    <div class="grid" id="c-grid"></div>
+    <div id="c-past"></div>
+    <div class="sum" id="c-sum"></div>
+    <div id="c-msg"></div>
+    <div class="btns"><button class="no" id="c-no">やめる</button><button class="yes" id="c-go">この内容に変更する</button></div>
   </div>
 </div>
 <div class="ov" id="ov"><div class="sp"></div><p id="ov-text">処理しています</p></div>
@@ -311,7 +346,8 @@
         + (i.guest ? '<div class="guest">宿泊者名（照合用）：'+esc(i.guest)+'</div>' : '')
         + '<div class="meta">'+range+'（'+i.nights+'泊）／ '+i.count+'台'+(i.route ? ' ／ '+esc(i.route) : '')+'</div>'
         + ((i.tel || i.note) ? '<div class="sub">'+(i.tel ? 'TEL '+esc(i.tel) : '')+(i.tel && i.note ? '　' : '')+(i.note ? esc(i.note) : '')+'</div>' : '')
-        + (on ? '<div class="acts"><button class="gs" data-id="'+esc(i.id)+'" data-guest="1">宿泊者名を入力</button>'
+        + (on ? '<div class="acts"><button class="ch" data-id="'+esc(i.id)+'" data-chg="1">日程・台数を変更</button>'
+               + '<button class="gs" data-id="'+esc(i.id)+'" data-guest="1">宿泊者名を入力</button>'
                + '<button class="cx" data-id="'+esc(i.id)+'" data-st="キャンセル">キャンセル</button>'
                + '<button class="ns" data-id="'+esc(i.id)+'" data-st="無断キャンセル">無断キャンセル</button></div>' : '')
         + '</div>';
@@ -319,7 +355,7 @@
     box.innerHTML = html;
     box.querySelectorAll('.acts button').forEach(b => b.onclick = () => {
       const it = items.find(x => x.id === b.dataset.id);
-      if (b.dataset.guest) setGuest(it); else setStatus(it, b.dataset.st);
+      if (b.dataset.chg) openChange(it); else if (b.dataset.guest) setGuest(it); else setStatus(it, b.dataset.st);
     });
   }
 
@@ -357,6 +393,90 @@
       } else { fmsg('err', esc((r && r.message) || '変更できませんでした。')); }
     }).catch(e => { overlay(false); if (!e || !e.handled) fmsg('err','通信できませんでした。予約の状態を検索し直して確認してください。'); });
   }
+
+  // ---- 日程・台数の変更（お客様の「変更する」と同じ処理を、予約番号で行う）----
+  // 旧予約は「変更につきキャンセル」、新しい予約番号で取り直す。お客様情報・宿泊者名は引き継ぐ。
+  // メールアドレスがある予約は「ご予約変更」メールが届く（キャンセル完了メールは届かない）。
+  const cs = { it:null, count:1, sel:new Set(), mine:new Set(), past:[], avail:{}, cur:null, busy:false };
+  function openChange(it){
+    cs.it = it; cs.count = it.count; cs.mine = new Set(it.dates || []); cs.avail = {}; cs.busy = false;
+    cs.past = (it.dates || []).filter(d => d < CFG.minDate);
+    cs.sel = new Set((it.dates || []).filter(d => d >= CFG.minDate));
+    const range = it.first === it.last ? md(it.first) : md(it.first)+'〜'+md(it.last);
+    document.getElementById('c-who').textContent = it.id + '　' + (it.name || '') + ' 様　／ 今：' + range + '（' + it.nights + '泊）' + it.count + '台';
+    const box = document.getElementById('c-counts'); box.innerHTML = '';
+    for (let i = 1; i <= CFG.maxCount; i++){
+      const b = document.createElement('button'); b.textContent = i;
+      b.setAttribute('aria-pressed', i === cs.count ? 'true' : 'false');
+      if (cs.past.length && i !== it.count) b.disabled = true;   // 利用中は台数を変えない
+      b.onclick = () => { cs.count = i; [...box.children].forEach(c => c.setAttribute('aria-pressed', c === b ? 'true' : 'false'));
+        [...cs.sel].forEach(k => { if (remainOf(k) < cs.count) cs.sel.delete(k); }); cRender(); };
+      box.appendChild(b);
+    }
+    document.getElementById('c-past').innerHTML = cs.past.length
+      ? '<div class="past">利用中の予約です。過ぎた日（' + cs.past.map(md).join('・') + '）はそのまま残ります。台数は変えられません。</div>' : '';
+    document.getElementById('c-msg').innerHTML = '';
+    const go = document.getElementById('c-go'); go.disabled = false; go.textContent = 'この内容に変更する';
+    const first = [...cs.sel].sort()[0] || CFG.minDate;
+    cs.cur = (first > CFG.maxDate ? CFG.maxDate : first).slice(0, 7);
+    document.getElementById('chg').classList.add('on');
+    cLoad();
+  }
+  // 空き＝公開残数＋この予約が今押さえている台数（自分の分は空きとして数える）
+  function remainOf(k){ const a = cs.avail[k]; if (a === undefined) return undefined; return a + (cs.mine.has(k) ? cs.it.count : 0); }
+  function cMove(step){ const [y,m] = cs.cur.split('-').map(Number); const d = new Date(y, m-1+step, 1);
+    const ym = d.getFullYear()+'-'+pad(d.getMonth()+1); if (ym < CFG.minDate.slice(0,7) || ym > CFG.maxDate.slice(0,7)) return; cs.cur = ym; cLoad(); }
+  function cLoad(){
+    document.getElementById('c-grid').innerHTML = '<div class="loading">読み込み中</div>';
+    api('availability', { ym: cs.cur }).then(r => { if (!r || !r.ok) throw 0; Object.assign(cs.avail, r.availability); cRender(); })
+      .catch(() => { document.getElementById('c-grid').innerHTML = '<div class="loading">読み込み失敗。閉じて開き直してください。</div>'; });
+  }
+  function cRender(){
+    const [y,m] = cs.cur.split('-').map(Number);
+    document.getElementById('c-ym').textContent = y+'年'+m+'月';
+    document.getElementById('c-prev').disabled = cs.cur <= CFG.minDate.slice(0,7);
+    document.getElementById('c-next').disabled = cs.cur >= CFG.maxDate.slice(0,7);
+    const first = new Date(y, m-1, 1), days = new Date(y, m, 0).getDate();
+    const g = document.getElementById('c-grid'); g.innerHTML = '';
+    for (let i = 0; i < first.getDay(); i++){ const e = document.createElement('div'); e.className = 'cell empty'; g.appendChild(e); }
+    for (let d = 1; d <= days; d++){
+      const k = key(y, m-1, d), rem = remainOf(k);
+      const b = document.createElement('button'); b.className = 'cell' + (cs.mine.has(k) ? ' mine' : '');
+      if (rem === undefined){ b.className += ' off'; b.disabled = true; b.innerHTML = '<span class="d">'+d+'</span><span class="n">–</span>'; }
+      else if (rem < cs.count){ b.className += ' full'; b.disabled = true; b.innerHTML = '<span class="d">'+d+'</span><span class="n">満</span>'; }
+      else { if (cs.sel.has(k)) b.className += ' sel';
+        b.innerHTML = '<span class="d">'+d+'</span><span class="n">'+rem+'</span>';
+        b.onclick = () => { cs.sel.has(k) ? cs.sel.delete(k) : cs.sel.add(k); cRender(); }; }
+      g.appendChild(b);
+    }
+    const all = cs.past.concat([...cs.sel]).sort();
+    document.getElementById('c-sum').innerHTML = all.length
+      ? '<span>変更後：' + all.map(jp).join('・') + '　' + cs.count + '台</span><b>' + (all.length * cs.count * CFG.price).toLocaleString() + ' 円</b>'
+      : '<span style="color:#6E767E">日付未選択</span>';
+  }
+  function closeChange(){ document.getElementById('chg').classList.remove('on'); }
+  document.getElementById('c-prev').onclick = () => cMove(-1);
+  document.getElementById('c-next').onclick = () => cMove(1);
+  document.getElementById('c-no').onclick = closeChange;
+  document.getElementById('c-go').onclick = () => {
+    if (cs.busy) return;
+    const dates = [...cs.sel].sort();
+    const cmsg = (k, h) => { document.getElementById('c-msg').innerHTML = '<div class="msg '+k+'">'+h+'</div>'; };
+    if (!dates.length && !cs.past.length){ cmsg('err', '利用日を選んでください。'); return; }
+    cs.busy = true; const go = document.getElementById('c-go'); go.disabled = true; go.textContent = '変更しています';
+    overlay(true, '変更しています');
+    sapi('staffChange', { id: cs.it.id, payload: { count: cs.count, dates: dates } }).then(r => {
+      overlay(false); cs.busy = false; go.disabled = false; go.textContent = 'この内容に変更する';
+      if (r && r.ok){
+        closeChange();
+        fmsg('ok', '<span class="num">'+esc(r.oldId)+'</span> を変更し、新しい予約番号 <span class="num">'+esc(r.id)+'</span> になりました。'
+          + esc(r.datesJp.join('・')) + ' ／ ' + r.count + '台 ／ ' + r.total.toLocaleString() + '円。'
+          + (r.mailed ? 'お客様に「ご予約変更」メールを送りました。' : '（メールアドレスがないため、メールは送っていません）'));
+        if (lastQuery) { const keep = document.getElementById('f-msg').innerHTML; search(lastQuery); setTimeout(() => { document.getElementById('f-msg').innerHTML = keep; }, 0); }
+      } else cmsg('err', esc(String((r && r.message) || '変更できませんでした。').replace(/<span class="en-msg">[\s\S]*?<\/span>/g, '').replace(/<[^>]*>/g, ' ')));
+    }).catch(e => { overlay(false); cs.busy = false; go.disabled = false; go.textContent = 'この内容に変更する';
+      if (!e || !e.handled) cmsg('err', '通信できませんでした。閉じて予約を検索し直し、状態を確認してください。'); });
+  };
 
   // ---- 電話予約を入力（従来の画面）----
   const st = { count:1, sel:new Set(), avail:{}, cur:null, busy:false };
