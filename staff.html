@@ -408,13 +408,12 @@
     for (let i = 1; i <= CFG.maxCount; i++){
       const b = document.createElement('button'); b.textContent = i;
       b.setAttribute('aria-pressed', i === cs.count ? 'true' : 'false');
-      if (cs.past.length && i !== it.count) b.disabled = true;   // 利用中は台数を変えない
       b.onclick = () => { cs.count = i; [...box.children].forEach(c => c.setAttribute('aria-pressed', c === b ? 'true' : 'false'));
         [...cs.sel].forEach(k => { if (remainOf(k) < cs.count) cs.sel.delete(k); }); cRender(); };
       box.appendChild(b);
     }
     document.getElementById('c-past').innerHTML = cs.past.length
-      ? '<div class="past">利用中の予約です。過ぎた日（' + cs.past.map(md).join('・') + '）はそのまま残ります。台数は変えられません。</div>' : '';
+      ? '<div class="past">利用中の予約です。過ぎた日（' + cs.past.map(md).join('・') + '）は元の台数のまま残り、これからの日だけ変わります。台数を変えると、過ぎた日とこれからの日で予約番号が分かれます。</div>' : '';
     document.getElementById('c-msg').innerHTML = '';
     const go = document.getElementById('c-go'); go.disabled = false; go.textContent = 'この内容に変更する';
     const first = [...cs.sel].sort()[0] || CFG.minDate;
@@ -449,9 +448,13 @@
         b.onclick = () => { cs.sel.has(k) ? cs.sel.delete(k) : cs.sel.add(k); cRender(); }; }
       g.appendChild(b);
     }
-    const all = cs.past.concat([...cs.sel]).sort();
-    document.getElementById('c-sum').innerHTML = all.length
-      ? '<span>変更後：' + all.map(jp).join('・') + '　' + cs.count + '台</span><b>' + (all.length * cs.count * CFG.price).toLocaleString() + ' 円</b>'
+    const fut = [...cs.sel].sort();
+    const pastTotal = cs.past.length * cs.it.count * CFG.price, futTotal = fut.length * cs.count * CFG.price;
+    let h = '';
+    if (cs.past.length) h += '<span>過ぎた日：' + cs.past.map(jp).join('・') + '　' + cs.it.count + '台</span><br>';
+    if (fut.length) h += '<span>' + (cs.past.length ? 'これから' : '変更後') + '：' + fut.map(jp).join('・') + '　' + cs.count + '台</span>';
+    document.getElementById('c-sum').innerHTML = (cs.past.length || fut.length)
+      ? '<div>' + h + '</div><b>' + (pastTotal + futTotal).toLocaleString() + ' 円</b>'
       : '<span style="color:#6E767E">日付未選択</span>';
   }
   function closeChange(){ document.getElementById('chg').classList.remove('on'); }
@@ -471,6 +474,7 @@
         closeChange();
         fmsg('ok', '<span class="num">'+esc(r.oldId)+'</span> を変更し、新しい予約番号 <span class="num">'+esc(r.id)+'</span> になりました。'
           + esc(r.datesJp.join('・')) + ' ／ ' + r.count + '台 ／ ' + r.total.toLocaleString() + '円。'
+          + (r.pastId ? '過ぎた日（' + esc(r.pastJp.join('・')) + '・' + r.pastCount + '台）は予約番号 <span class="num">' + esc(r.pastId) + '</span> に分けて残しました。' : '')
           + (r.mailed ? 'お客様に「ご予約変更」メールを送りました。' : '（メールアドレスがないため、メールは送っていません）'));
         if (lastQuery) { const keep = document.getElementById('f-msg').innerHTML; search(lastQuery); setTimeout(() => { document.getElementById('f-msg').innerHTML = keep; }, 0); }
       } else cmsg('err', esc(String((r && r.message) || '変更できませんでした。').replace(/<span class="en-msg">[\s\S]*?<\/span>/g, '').replace(/<[^>]*>/g, ' ')));
